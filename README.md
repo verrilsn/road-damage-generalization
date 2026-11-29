@@ -63,8 +63,12 @@ Road-Damage-Detection/
 │   ├── raw/
 │   └── processed/
 │       ├── master/
-│       ├── yolo/
-│       └── coco/
+│       └── yolo/
+│           ├── data.yaml
+│           ├── train/
+│           ├── val/
+│           ├── test_in/
+│           └── test_ood/
 ├── checkpoints/
 │   ├── rf_detr/
 │   └── yolo/
@@ -86,9 +90,9 @@ Notebook diberi nomor sesuai urutan eksekusi.
 
 | Notebook | Isi |
 |---|---|
-| `01_Dataset_Preparation` | Inspeksi data mentah, statistik per negara dan per kelas, pembagian data (split), pembuatan `manifest.csv` dan `boxes.csv`, konversi ke format YOLO dan COCO |
-| `02_RF_DETR_Training` | Pelatihan RF-DETR Small, penyimpanan checkpoint, prediksi pada data uji |
-| `03_YOLO_Training` | Pelatihan YOLO11s, penyimpanan checkpoint, prediksi pada data uji |
+| `01_Dataset_Preparation` | Inspeksi data mentah, statistik per negara dan per kelas, pembagian data (split), pembuatan `manifest.csv` dan `boxes.csv`, konversi XML ke satu dataset YOLO yang dipakai kedua model, validasi koordinat dan anotasi |
+| `02_RF_DETR_Training` | Pelatihan RF-DETR Small memakai dataset YOLO bersama; resizing, transformasi bounding box dan normalisasi piksel dilakukan otomatis oleh pipeline model; simpan checkpoint dan prediksi |
+| `03_YOLO_Training` | Pelatihan YOLO11s memakai dataset YOLO yang sama; resizing/letterboxing, transformasi bounding box dan normalisasi piksel dilakukan otomatis oleh pipeline model; simpan checkpoint dan prediksi |
 | `04_Model_Evaluation` | Evaluasi kedua model dengan kode metrik yang sama, analisis generalisasi, perbandingan efisiensi |
 | `Final_Project` | Laporan akhir yang merangkum seluruh hasil |
 
@@ -100,8 +104,7 @@ Dataset dan data hasil konversi **tidak di-commit** ke GitHub karena ukurannya b
 |---|---|
 | `data/raw/` | Dataset RDD2022 asli hasil unduhan. **Tidak diedit.** |
 | `data/processed/master/` | `manifest.csv` (satu baris per citra, termasuk kolom `split`) dan `boxes.csv` (satu baris per bounding box). Menjadi **satu-satunya sumber kebenaran** untuk pembagian data. |
-| `data/processed/yolo/` | Data dalam format YOLO (label `.txt`). Dibuat ulang dari `master/`, **tidak diedit manual.** |
-| `data/processed/coco/` | Data dalam format COCO (JSON). Dibuat ulang dari `master/`, **tidak diedit manual.** |
+| `data/processed/yolo/` | **Dataset bersama RF-DETR Small dan YOLO11s**, berisi citra asli (salinan, hardlink, atau symlink sesuai dukungan sistem), label YOLO `.txt` ternormalisasi, `data.yaml`, serta split `train`, `val`, `test_in`, dan `test_ood`. Dibangkitkan dari `master/`, **tidak diedit manual**. |
 
 ### `checkpoints/`
 
@@ -121,7 +124,7 @@ Bobot model hasil pelatihan (**tidak di-commit**). `rf_detr/` dan `yolo/` terpis
 |---|---|
 | `config.yaml` | Pengaturan bersama untuk semua notebook: `seed`, `classes`, `paths`, pengaturan `split`, dan aturan label `Repair`. Hyperparameter pelatihan tiap model tetap di notebook masing-masing sampai diputuskan. Nilai yang belum diputuskan diisi `null`. |
 | `requirements.txt` | Daftar package yang di-install ke dalam virtual environment |
-| `.gitignore` | Mengecualikan `venv/`, dataset di `data/raw/` (kecuali `.gitkeep`), `data/processed/yolo/` dan `coco/`, `checkpoints/`, file bobot (`*.pt`, `*.pth`), `runs/`, serta file cache |
+| `.gitignore` | Mengecualikan `venv/`, dataset di `data/raw/` (kecuali `.gitkeep`), `data/processed/yolo/`, `checkpoints/`, file bobot (`*.pt`, `*.pth`), `runs/`, serta file cache |
 | `README.md` | Dokumen ini |
 
 ## 5. Setup
@@ -181,7 +184,7 @@ Dataset tidak disimpan di repository ini karena ukurannya besar.
 
 ### 5.3 Hardware dan penggunaan GPU
 
-- **GPU:** NVIDIA RTX 5060 Ti 16 GB VRAM, milik senior (dipinjam). Seluruh pelatihan dan pengukuran latensi dilakukan di mesin yang sama, sehingga perbandingan latensi valid.
+- **GPU:** NVIDIA RTX 5060 Ti 16 GB VRAM, milik senior (dipinjam). Seluruh pelatihan dan pengukuran latensi direncanakan pada mesin yang sama; perbandingan latensi tetap harus mengontrol batch size, warm-up, presisi, resolusi, sinkronisasi GPU, serta cakupan preprocessing/post-processing.
 - **Pengembangan notebook** dilakukan di laptop masing-masing menggunakan dataset kecil (sekitar 50 sampai 100 citra), lalu pelatihan penuh dijalankan di PC pinjaman.
 - **Sesi pertama di PC pinjaman (wajib):**
   1. Buat venv dan install package.
@@ -228,18 +231,69 @@ Perintah instalasi PyTorch yang berhasil di PC pinjaman: **TBD** (diisi setelah 
 
 **Aturan:**
 - Kolom `split` di `manifest.csv` adalah satu-satunya sumber kebenaran. Tidak ada yang melakukan split ulang.
-- `yolo/` dan `coco/` selalu dibuat ulang dari `master/`, tidak diedit manual.
+- `yolo/` selalu dibuat ulang dari `master/`, tidak diedit manual.
 - Setiap anggota hanya menulis ke folder miliknya sendiri.
 
-## 7. Alur Kerja
+## 7. Kebijakan Preprocessing dan Koordinat Bounding Box
+
+Bagian ini membedakan **konversi anotasi** (Notebook 01) dari **transformasi gambar saat pelatihan** (Notebook 02/03). RF-DETR versi terbaru mendukung dataset format YOLO; dukungan dan cara pemanggilannya harus divalidasi pada versi `rfdetr` yang benar-benar terpasang sebelum training penuh.
+
+### 7.1 Notebook 01 — Konversi format, tanpa resizing
+
+1. Baca gambar asli dan anotasi Pascal VOC XML dari `data/raw/`. **Jangan mengubah file asli.**
+2. Validasi ukuran gambar, relasi image–XML, kelas, dan bounding box (`0 <= xmin < xmax <= width`, `0 <= ymin < ymax <= height`). Catat temuan dan kebijakan penanganannya, termasuk label `Repair` yang masih TBD.
+3. Lakukan EDA per negara/per kelas; tentukan dan simpan split `train`, `val`, `test_in`, `test_ood` untuk mencegah data leakage. Negara OOD tidak boleh masuk pelatihan, validasi, atau pemilihan hyperparameter.
+4. Simpan `manifest.csv` (metadata dan split) serta `boxes.csv` (koordinat **piksel asli**, format `xmin,ymin,xmax,ymax`). Keduanya menjadi **sumber kebenaran tunggal**.
+5. Ekspor **satu dataset YOLO** dari master untuk kedua model, dengan label per citra dalam format `class_id x_center y_center width height`. Normalisasi memakai ukuran **gambar asli**, bukan ukuran input model:
+
+   ```text
+   x_center = ((xmin + xmax) / 2) / original_width
+   y_center = ((ymin + ymax) / 2) / original_height
+   box_width = (xmax - xmin) / original_width
+   box_height = (ymax - ymin) / original_height
+   ```
+
+6. Buat `data.yaml` yang menunjuk ke split yang benar. Pastikan `test_in` dan `test_ood` dapat dibaca sebagai dataset pengujian terpisah; jangan bergantung pada fallback `test` ke `val`.
+7. Validasi rentang koordinat YOLO (0–1), round-trip YOLO → koordinat asli, pemetaan kelas, keselarasan gambar-label, dan kesamaan image IDs untuk kedua model. Visualisasikan sampel hasil konversi.
+
+**Contoh:** untuk gambar asli `1920×1080`, box Pascal VOC `(600,300,1000,700)` dari kelas D40 (`class_id=3`) menghasilkan label YOLO `3 0.416667 0.462963 0.208333 0.370370`. File gambar tetap `1920×1080`.
+
+### 7.2 Notebook 02 dan 03 — Transformasi otomatis saat training
+
+| Tahapan | RF-DETR Small (`02`) | YOLO11s (`03`) |
+|---|---|---|
+| Dataset input | Dataset YOLO bersama | Dataset YOLO bersama |
+| Resolusi awal | 512×512 (bawaan) | 640×640 (target) |
+| Resizing gambar | Pipeline resmi model | Pipeline resmi model, dengan letterboxing/padding sesuai konfigurasi |
+| Penyesuaian bounding box terhadap resizing/padding/augmentasi | **Otomatis**, bersamaan dengan transformasi gambar | **Otomatis**, bersamaan dengan transformasi gambar |
+| Normalisasi intensitas piksel | Pipeline resmi model | Pipeline resmi model |
+| Mengubah gambar atau label YOLO secara manual sebelum training | **Tidak** | **Tidak** |
+
+**Tiga proses berbeda:**
+
+- **Normalisasi bounding box untuk YOLO** (Notebook 01): mengubah koordinat piksel asli menjadi `xywh` relatif 0–1; **tidak mengubah ukuran gambar**.
+- **Resizing/letterboxing dan penyesuaian bounding box** (Notebook 02/03): dilakukan oleh *data loader* dan *transform* masing-masing model. Jangan melakukan scaling koordinat dua kali.
+- **Normalisasi nilai piksel** (Notebook 02/03): mengubah skala/distribusi intensitas piksel untuk input model; berbeda dari normalisasi koordinat box.
+
+Untuk evaluasi bersama di Notebook 04, prediksi dari kedua model diekspor sebagai `xmin,ymin,xmax,ymax` dalam **piksel gambar asli**, sesuai `boxes.csv`. Pastikan API prediksi sudah mengembalikan koordinat asli sebelum mencoba transformasi balik secara manual.
+
+### 7.3 Pemeriksaan wajib sebelum full training
+
+- Lakukan uji pada sejumlah kecil gambar, tampilkan bounding box di citra asli **dan** setelah preprocessing model jika memungkinkan.
+- Verifikasi kelas dan ID dalam label YOLO sama untuk RF-DETR dan YOLO11s.
+- Pastikan jumlah gambar dan anotasi pada setiap split sama ketika dibaca oleh kedua framework.
+- Cek bahwa setiap prediksi ekspor menggunakan `image_id` yang benar dan koordinat asli yang valid.
+- Jangan melakukan augmentasi offline yang mengganti citra/koordinat master tanpa keputusan eksperimen yang terdokumentasi.
+
+## 8. Alur Kerja
 
 1. Data mentah diletakkan di `data/raw/`.
-2. Notebook 01 membuat `master/`, lalu `yolo/` dan `coco/`.
-3. Notebook 02 dan 03 melatih model, menyimpan checkpoint, dan mengekspor prediksi.
+2. Notebook 01 memeriksa XML dan gambar, menetapkan label dan split, membuat `master/`, lalu mengekspor **satu dataset YOLO bersama**. **Tidak ada resizing gambar** pada tahap ini; bounding box dinormalisasi hanya untuk representasi label YOLO.
+3. Notebook 02 dan 03 memuat **dataset YOLO yang sama**, menjalankan resizing/normalisasi piksel dan transformasi bounding box secara otomatis melalui pipeline masing-masing model, melatih model, menyimpan checkpoint, dan mengekspor prediksi pada **koordinat gambar asli**.
 4. Notebook 04 membaca `master/` dan `results/predictions/`, lalu menulis ke `results/metrics/` dan `results/figures/`.
 5. `Final_Project.ipynb` merangkum hasil.
 
-## 8. Pembagian Tugas
+## 9. Pembagian Tugas
 
 | Anggota | Tanggung jawab |
 |---|---|
@@ -248,9 +302,9 @@ Perintah instalasi PyTorch yang berhasil di PC pinjaman: **TBD** (diisi setelah 
 | TBD | Notebook 03 (YOLO11s) |
 | Semua | Notebook 04 dan `Final_Project` |
 
-## 9. Keputusan yang Masih Terbuka
+## 10. Keputusan yang Masih Terbuka
 
-- Kebijakan resolusi input (resolusi bawaan masing-masing model atau resolusi yang sama)
+- Kebijakan resolusi input: **awal memakai resolusi bawaan RF-DETR Small 512×512 dan YOLO11s 640×640**; eksperimen resolusi sama bersifat opsional. Validasi sesuai versi library dan catat dalam hasil.
 - Negara sumber (pelatihan) dan negara OOD
 - Rasio split
 - Perlakuan terhadap label `Repair`
@@ -259,8 +313,9 @@ Perintah instalasi PyTorch yang berhasil di PC pinjaman: **TBD** (diisi setelah 
 - Durasi peminjaman PC senior
 - Protokol pengukuran latensi (GPU, batch size, dengan atau tanpa NMS)
 
-## 10. Referensi
+## 11. Referensi
 
 - RDD2022: https://github.com/sekilab/RoadDamageDetector
 - RF-DETR: https://github.com/roboflow/RF-DETR
+- RF-DETR dokumentasi: https://rfdetr.roboflow.com/
 - YOLO11: https://docs.ultralytics.com/models/yolo11/
