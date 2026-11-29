@@ -1,0 +1,27 @@
+seed: 42 # base seed
+
+classes: # draf, sesuai README
+  0: D00
+  1: D10
+  2: D20
+  3: D40
+
+paths:
+  raw: data/raw
+  master: data/processed/master
+  yolo: data/processed/yolo
+  coco: data/processed/coco
+  checkpoints: checkpoints
+  predictions: results/predictions
+  metrics: results/metrics
+  figures: results/figures
+
+split: # TBD: diputuskan setelah tabel statistik per negara dan kelas
+  train_countries: null
+  ood_countries: null
+  ratios:
+    train: null
+    val: null
+    test_in: null
+
+repair_label: null # TBD: aturan untuk label "Repair" (mis. drop)

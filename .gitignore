@@ -1,0 +1,16 @@
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+
+data/raw/*
+!data/raw/.gitkeep
+data/processed/yolo/
+data/processed/coco/
+
+checkpoints/
+*.pt
+*.pth
+runs/
