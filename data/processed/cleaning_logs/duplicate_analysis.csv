@@ -1,0 +1,3 @@
+countries,cross_country,cross_split,cross_subset,files,n_images,original_splits,sha256,subsets
+['United_States'],False,False,False,"['RDD2022/United_States/train/images/United_States_001623.jpg', 'RDD2022/United_States/train/images/United_States_003917.jpg']",2,['train'],1dbf9599919d661531f14b7070bc05d4db19198956cb8735176c54dae69fbc4e,['United_States']
+['United_States'],False,True,False,"['RDD2022/United_States/train/images/United_States_003260.jpg', 'RDD2022/United_States/test/images/United_States_005833.jpg']",2,"['test', 'train']",4107e8ab8766d5208ebc1008bf266dff668ecbc68dd130c1f59c6a5493ce3617,['United_States']
