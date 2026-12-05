@@ -15,7 +15,7 @@ Proyek ini membandingkan dua model object detection untuk mendeteksi kerusakan j
 | **RF-DETR Small** | Transformer | Model utama |
 | **YOLO11s** | CNN | Model pembanding |
 
-Kedua model menggunakan *pretrained weights* COCO, lalu diadaptasi dengan *transfer learning* dan *fine-tuning*, menggunakan data pelatihan yang sama.
+Kedua model direncanakan menggunakan *pretrained weights* COCO, lalu diadaptasi dengan *transfer learning* dan *full fine-tuning*, menggunakan data pelatihan yang sama.
 
 > **Varian model:** RF-DETR Small dan YOLO11s (berubah dari Nano/n pada proposal awal). Kecukupan VRAM 16 GB dan waktu pelatihan untuk kedua varian masih perlu diuji pada sesi pertama di PC pinjaman. Kedua varian memiliki jumlah parameter yang berbeda (menurut tabel resmi, RF-DETR Small 32,1 juta dan YOLO11s 9,4 juta), dan resolusi bawaan yang berbeda (RF-DETR Small 512x512, YOLO11s 640x640). Karena itu, kesimpulan ditulis sebagai perbandingan "RF-DETR Small vs YOLO11s", bukan "Transformer vs CNN" secara umum, dan jumlah parameter selalu dilaporkan di samping akurasi.
 
@@ -40,13 +40,46 @@ Empat kelas yang digunakan:
 | D20 | Alligator crack | 2 |
 | D40 | Pothole | 3 |
 
-> **Catatan:** file XML mentah (format Pascal VOC) juga memuat label `Repair`, yang tidak termasuk dalam empat kelas di atas. Dugaan tim: label ini menandai ruas jalan yang sudah diperbaiki (belum dikonfirmasi dari dokumentasi dataset). Perlakuan terhadap label ini: **TBD** (diputuskan setelah menghitung frekuensinya per negara dan tumpang tindihnya dengan kotak kerusakan di Notebook 01).
+### 2.1 Hasil data preparation
+
+Berdasarkan output Notebook 01, dari 47.420 citra asli hanya 38.385 citra berlabel yang digunakan sebagai kandidat eksperimen. Sebanyak 9.035 citra test resmi RDD2022 tidak berlabel sehingga tidak digunakan untuk training maupun evaluasi.
+
+| Statistik | Sebelum cleaning | Setelah cleaning |
+|---|---:|---:|
+| Citra berlabel | 38.385 | 35.488 |
+| Bounding box yang berhasil diparsing | 65.712 | 54.994 |
+| Citra dengan anotasi asli kosong | 11.724 | 11.724 |
+
+Dataset hasil cleaning terdiri atas 23.764 citra positif dan 11.724 citra negatif. Sebanyak 2.897 citra dan 10.718 bounding box dikeluarkan. Distribusi bounding box akhir: D00 = 26.007, D10 = 11.827, D20 = 10.616, D40 = 6.544.
+
+Label `Repair` (1.046 anotasi awal) dan label non-target lainnya dikeluarkan tanpa relabeling. Citra yang hanya memiliki anotasi non-target atau tidak memiliki box target valid setelah filtering dikeluarkan; XML yang sejak awal kosong dipertahankan sebagai negative sample. Empty annotation tidak menjamin citra benar-benar bebas kerusakan.
+
+### 2.2 Cross-country dataset splitting
+
+- **Source domain:** China (China_Drone dan China_MotorBike), Czech, India, Japan, United_States.
+- **Held-out domain:** seluruh Norway.
+- **Seed:** 42.
+- **Rasio awal source domain:** 80% train, 10% validation, 10% test in-domain, dikelompokkan berdasarkan negara, subset, dan status positif/negatif.
+
+Audit ringan near-duplicate dengan dHash menemukan tujuh kandidat lintas split. Setelah inspeksi visual, enam citra dipindahkan ke train (satu dari val dan lima dari test_in). Hasil assignment terbaru:
+
+| Split | Citra | Bounding box | Positif | Negatif |
+|---|---:|---:|---:|---:|
+| `train` | 21.864 | 34.940 | 16.683 | 5.181 |
+| `val` | 2.728 | 4.361 | 2.082 | 646 |
+| `test_in` | 2.735 | 4.464 | 2.085 | 650 |
+| `test_ood` | 8.161 | 11.229 | 2.914 | 5.247 |
+| **Total** | **35.488** | **54.994** | **23.764** | **11.724** |
+
+Norway tidak digunakan untuk fine-tuning, pemilihan checkpoint, atau tuning hyperparameter. Seluruh citra Norway dipertahankan, termasuk negative samples. Resolusi aslinya yang tinggi (umumnya 4040×2035, 3643×2041, atau 3650×2044), aspect ratio, cara pengambilan gambar, serta distribusi kelas yang berbeda merupakan bagian dari domain shift. Generalization gap tidak ditafsirkan sebagai pengaruh geografis semata.
+
+**Status:** cleaning, split assignment, dan master CSV export terbaru telah tercatat pada output notebook. Export YOLO dan final verification setelah pemindahan enam citra, audit ulang kandidat lintas split, serta pengujian loader kedua model masih perlu dikonfirmasi sebelum full fine-tuning.
 
 ## 3. Metrik Evaluasi
 
 - **Metrik utama:** mAP50-95
 - **Metrik lain:** mAP50, AP per kelas, precision, recall, F1-score
-- **Generalisasi:** penurunan performa absolut dan relatif dari in-domain ke OOD
+- **Generalisasi:** gap absolut = mAP in-domain − mAP OOD; gap relatif = gap absolut / mAP in-domain × 100% (jika mAP in-domain > 0). Laporkan AP per kelas untuk membantu interpretasi perbedaan domain.
 - **Efisiensi:** jumlah parameter dan latensi inferensi
 
 ## 4. Struktur Folder
@@ -61,14 +94,25 @@ Road-Damage-Detection/
 │   └── Final_Project.ipynb
 ├── data/
 │   ├── raw/
+│   │   └── RDD2022/
 │   └── processed/
 │       ├── master/
+│       │   ├── manifest.csv
+│       │   └── boxes.csv
 │       └── yolo/
 │           ├── data.yaml
 │           ├── train/
-│           ├── val/
-│           ├── test_in/
+│           │   ├── images/
+│           │   └── labels/
+│           ├── valid/
+│           │   ├── images/
+│           │   └── labels/
+│           ├── test/
+│           │   ├── images/
+│           │   └── labels/
 │           └── test_ood/
+│               ├── images/
+│               └── labels/
 ├── checkpoints/
 │   ├── rf_detr/
 │   └── yolo/
@@ -90,9 +134,9 @@ Notebook diberi nomor sesuai urutan eksekusi.
 
 | Notebook | Isi |
 |---|---|
-| `01_Dataset_Preparation` | Inspeksi data mentah, statistik per negara dan per kelas, pembagian data (split), pembuatan `manifest.csv` dan `boxes.csv`, konversi XML ke satu dataset YOLO yang dipakai kedua model, validasi koordinat dan anotasi |
-| `02_RF_DETR_Training` | Pelatihan RF-DETR Small memakai dataset YOLO bersama; resizing, transformasi bounding box dan normalisasi piksel dilakukan otomatis oleh pipeline model; simpan checkpoint dan prediksi |
-| `03_YOLO_Training` | Pelatihan YOLO11s memakai dataset YOLO yang sama; resizing/letterboxing, transformasi bounding box dan normalisasi piksel dilakukan otomatis oleh pipeline model; simpan checkpoint dan prediksi |
+| `01_Dataset_Preparation` | Inventory, validasi gambar/XML, cleaning, EDA, cross-country splitting, audit duplikat, export master CSV dan dataset YOLO bersama, final verification |
+| `02_RF_DETR_Training` | Rencana fine-tuning RF-DETR Small memakai dataset YOLO bersama; preprocessing bawaan model; simpan checkpoint dan prediksi |
+| `03_YOLO_Training` | Rencana fine-tuning YOLO11s memakai dataset YOLO yang sama; preprocessing bawaan model; simpan checkpoint dan prediksi |
 | `04_Model_Evaluation` | Evaluasi kedua model dengan kode metrik yang sama, analisis generalisasi, perbandingan efisiensi |
 | `Final_Project` | Laporan akhir yang merangkum seluruh hasil |
 
@@ -104,7 +148,7 @@ Dataset dan data hasil konversi **tidak di-commit** ke GitHub karena ukurannya b
 |---|---|
 | `data/raw/` | Dataset RDD2022 asli hasil unduhan. **Tidak diedit.** |
 | `data/processed/master/` | `manifest.csv` (satu baris per citra, termasuk kolom `split`) dan `boxes.csv` (satu baris per bounding box). Menjadi **satu-satunya sumber kebenaran** untuk pembagian data. |
-| `data/processed/yolo/` | **Dataset bersama RF-DETR Small dan YOLO11s**, berisi citra asli (salinan, hardlink, atau symlink sesuai dukungan sistem), label YOLO `.txt` ternormalisasi, `data.yaml`, serta split `train`, `val`, `test_in`, dan `test_ood`. Dibangkitkan dari `master/`, **tidak diedit manual**. |
+| `data/processed/yolo/` | **Dataset bersama RF-DETR Small dan YOLO11s**, berisi salinan citra asli (`shutil.copy2`), label YOLO `.txt` ternormalisasi, dan `data.yaml`. Folder fisik: `train`, `valid`, `test`, `test_ood`. Dibangkitkan dari `master/`, **tidak diedit manual**. |
 
 ### `checkpoints/`
 
@@ -122,7 +166,7 @@ Bobot model hasil pelatihan (**tidak di-commit**). `rf_detr/` dan `yolo/` terpis
 
 | File | Fungsi |
 |---|---|
-| `config.yaml` | Pengaturan bersama untuk semua notebook: `seed`, `classes`, `paths`, pengaturan `split`, dan aturan label `Repair`. Hyperparameter pelatihan tiap model tetap di notebook masing-masing sampai diputuskan. Nilai yang belum diputuskan diisi `null`. |
+| `config.yaml` | Rencana konfigurasi bersama. Notebook 01 saat ini menetapkan path, kelas, seed, dan split langsung di dalam notebook, bukan membaca file ini. Jika digunakan pada notebook training, nilainya harus konsisten dengan master CSV. Hyperparameter tiap model ditetapkan setelah pilot training. |
 | `requirements.txt` | Daftar package yang di-install ke dalam virtual environment |
 | `.gitignore` | Mengecualikan `venv/`, dataset di `data/raw/` (kecuali `.gitkeep`), `data/processed/yolo/`, `checkpoints/`, file bobot (`*.pt`, `*.pth`), `runs/`, serta file cache |
 | `README.md` | Dokumen ini |
@@ -168,7 +212,7 @@ print(torch.__version__, torch.cuda.is_available())
 ```
 
 > **Catatan:**
-> - Versi Python yang digunakan: **TBD** (cek versi yang didukung oleh Ultralytics dan RF-DETR, lalu samakan satu versi untuk seluruh anggota).
+> - Notebook 01 tercatat berjalan dengan Python **3.13.9**. Versi Python untuk training masih perlu disepakati setelah menguji kompatibilitas PyTorch, Ultralytics, dan RF-DETR.
 > - `pip install torch` bisa memasang versi CPU-only tergantung sistem operasi. Untuk GPU NVIDIA, gunakan perintah instalasi PyTorch yang sesuai dengan versi CUDA di website resmi PyTorch.
 > - Versi package di `requirements.txt`: **TBD** (di-pin setelah Notebook 01 dan uji pelatihan awal berhasil).
 
@@ -179,8 +223,24 @@ Dataset tidak disimpan di repository ini karena ukurannya besar.
 1. Buka https://doi.org/10.6084/m9.figshare.21431547
 2. Unduh file dataset RDD2022 dari halaman tersebut.
 3. Ekstrak ke folder `data/raw/`.
-4. Struktur folder setelah ekstraksi: **TBD** (diisi setelah dicek secara langsung).
-5. Jalankan `notebooks/01_Dataset_Preparation.ipynb`.
+4. Pastikan struktur hasil ekstraksi sesuai dengan yang dibaca Notebook 01:
+
+   ```text
+   data/raw/RDD2022/
+   ├── China_Drone/
+   ├── China_MotorBike/
+   ├── Czech/
+   ├── India/
+   ├── Japan/
+   ├── Norway/
+   └── United_States/
+   ```
+
+   Setiap subset memiliki `train/images/`, `train/annotations/xmls/`, dan `test/images/`.
+
+5. Jalankan `notebooks/01_Dataset_Preparation.ipynb` dari root project atau folder `notebooks/`.
+6. Jika melakukan export ulang, pindahkan atau hapus **folder hasil export** `data/processed/yolo/` terlebih dahulu; notebook sengaja menolak folder output yang sudah ada agar file dari split lama tidak tercampur. Jangan menghapus `data/raw/`. Siapkan ruang penyimpanan untuk salinan citra asli.
+7. Pastikan final verification menampilkan `Verification errors: 0` pada export terbaru.
 
 ### 5.3 Hardware dan penggunaan GPU
 
@@ -207,13 +267,13 @@ print((x @ x).sum().item())   # harus berjalan tanpa error CUDA
 
 Perintah instalasi PyTorch yang berhasil di PC pinjaman: **TBD** (diisi setelah sesi pertama).
 
-## 6. Konvensi Data (draf, perlu disepakati tim)
+## 6. Konvensi Data
 
 **`manifest.csv`** — satu baris per citra:
 
 | Kolom | Arti |
 |---|---|
-| `image_id` | ID unik citra |
+| `image_id` | SHA-256 isi file citra, digunakan juga sebagai nama dasar file hasil export |
 | `file_name` | Path relatif terhadap `data/raw` |
 | `country` | Negara asal citra |
 | `subset` | Sub-domain yang lebih rinci (mis. China_MotorBike) |
@@ -225,13 +285,13 @@ Perintah instalasi PyTorch yang berhasil di PC pinjaman: **TBD** (diisi setelah 
 
 `image_id, class_id, xmin, ymin, xmax, ymax` (piksel, pada koordinat citra asli).
 
-**Format prediksi** (`results/predictions/{model}_{split}.csv`):
+**Format prediksi (rencana)** (`results/predictions/{model}_{split}.csv`):
 
-`image_id, class_id, score, xmin, ymin, xmax, ymax` (koordinat citra asli, tanpa threshold skor; threshold untuk precision, recall, dan F1 dipilih pada data validasi di Notebook 04).
+`image_id, class_id, score, xmin, ymin, xmax, ymax` (koordinat citra asli; simpan prediksi dengan ambang skor awal yang rendah dan konsisten untuk evaluasi AP, serta catat pengaturan post-processing dan batas deteksi. Threshold untuk precision, recall, dan F1 dipilih pada data validasi di Notebook 04).
 
 **Aturan:**
 - Kolom `split` di `manifest.csv` adalah satu-satunya sumber kebenaran. Tidak ada yang melakukan split ulang.
-- `yolo/` selalu dibuat ulang dari `master/`, tidak diedit manual.
+- `yolo/` selalu dibuat ulang dari `master/`, tidak diedit manual. Nama split logis tidak berubah meskipun nama folder fisiknya berbeda.
 - Setiap anggota hanya menulis ke folder miliknya sendiri.
 
 ## 7. Kebijakan Preprocessing dan Koordinat Bounding Box
@@ -241,10 +301,11 @@ Bagian ini membedakan **konversi anotasi** (Notebook 01) dari **transformasi gam
 ### 7.1 Notebook 01 — Konversi format, tanpa resizing
 
 1. Baca gambar asli dan anotasi Pascal VOC XML dari `data/raw/`. **Jangan mengubah file asli.**
-2. Validasi ukuran gambar, relasi image–XML, kelas, dan bounding box (`0 <= xmin < xmax <= width`, `0 <= ymin < ymax <= height`). Catat temuan dan kebijakan penanganannya, termasuk label `Repair` yang masih TBD.
-3. Lakukan EDA per negara/per kelas; tentukan dan simpan split `train`, `val`, `test_in`, `test_ood` untuk mencegah data leakage. Negara OOD tidak boleh masuk pelatihan, validasi, atau pemilihan hyperparameter.
-4. Simpan `manifest.csv` (metadata dan split) serta `boxes.csv` (koordinat **piksel asli**, format `xmin,ymin,xmax,ymax`). Keduanya menjadi **sumber kebenaran tunggal**.
-5. Ekspor **satu dataset YOLO** dari master untuk kedua model, dengan label per citra dalam format `class_id x_center y_center width height`. Normalisasi memakai ukuran **gambar asli**, bukan ukuran input model:
+2. Validasi gambar, relasi image–XML, metadata XML, kelas, dan bounding box (`0 <= xmin < xmax <= width`, `0 <= ymin < ymax <= height`). Buang box invalid, anotasi non-target (termasuk `Repair`), serta citra dengan anotasi tidak dapat dipercaya. Pertahankan citra dengan target valid dan XML asli kosong; keluarkan citra dengan XML non-kosong tanpa target valid.
+3. Periksa exact duplicate menggunakan SHA-256. Pada hasil cleaning, dua citra berlabel dengan anotasi duplikat yang konflik dan satu citra berlabel yang identik dengan test resmi dikeluarkan. Lakukan EDA distribusi negara/kelas, resolusi, ukuran relatif dan aspect ratio box, serta visualisasi sampel.
+4. Bagi source domain dengan seed 42 berdasarkan negara, subset, dan status negatif; tahan seluruh Norway sebagai OOD. Audit dHash membandingkan maksimal lima filename berikutnya dalam subset yang sama (Hamming distance ≤ 5) dan memeriksa kandidat secara visual. Metode ini terbatas dan tidak membuktikan bahwa seluruh near-duplicate atau ruas jalan yang sama telah terdeteksi. Pindahkan pasangan terpilih ke split yang sama sebelum menetapkan master CSV.
+5. Simpan `manifest.csv` (metadata dan split) serta `boxes.csv` (koordinat **piksel asli**, format `xmin,ymin,xmax,ymax`). Keduanya menjadi **sumber kebenaran tunggal**.
+6. Ekspor **satu dataset YOLO** dari master untuk kedua model, dengan label per citra dalam format `class_id x_center y_center width height`. Normalisasi memakai ukuran **gambar asli**, bukan ukuran input model:
 
    ```text
    x_center = ((xmin + xmax) / 2) / original_width
@@ -253,8 +314,15 @@ Bagian ini membedakan **konversi anotasi** (Notebook 01) dari **transformasi gam
    box_height = (ymax - ymin) / original_height
    ```
 
-6. Buat `data.yaml` yang menunjuk ke split yang benar. Pastikan `test_in` dan `test_ood` dapat dibaca sebagai dataset pengujian terpisah; jangan bergantung pada fallback `test` ke `val`.
-7. Validasi rentang koordinat YOLO (0–1), round-trip YOLO → koordinat asli, pemetaan kelas, keselarasan gambar-label, dan kesamaan image IDs untuk kedua model. Visualisasikan sampel hasil konversi.
+7. Buat label `.txt` kosong untuk negative samples. Buat `data.yaml` dengan `train: train/images`, `val: valid/images`, `test: test/images`, `nc: 4`, dan mapping `names` sesuai empat kelas target. Folder `test_ood/` tidak dicantumkan dalam YAML training dan dibaca secara eksplisit saat evaluasi. Verifikasi resolusi path relatif pada versi library yang digunakan; bila perlu, gunakan konfigurasi runtime lokal dengan path absolut.
+8. Jalankan final verification terhadap file hasil export: kecocokan nama file gambar-label, jumlah anotasi, class ID, dan round-trip koordinat YOLO ke koordinat piksel (toleransi 0,001 piksel). Tidak ada cleaning logs atau experiment configuration JSON terpisah; kebijakan dan ringkasan dicatat dalam notebook.
+
+| Split di master CSV | Folder fisik YOLO |
+|---|---|
+| `train` | `train/` |
+| `val` | `valid/` |
+| `test_in` | `test/` |
+| `test_ood` | `test_ood/` |
 
 **Contoh:** untuk gambar asli `1920×1080`, box Pascal VOC `(600,300,1000,700)` dari kelas D40 (`class_id=3`) menghasilkan label YOLO `3 0.416667 0.462963 0.208333 0.370370`. File gambar tetap `1920×1080`.
 
@@ -279,17 +347,18 @@ Untuk evaluasi bersama di Notebook 04, prediksi dari kedua model diekspor sebaga
 
 ### 7.3 Pemeriksaan wajib sebelum full training
 
-- Lakukan uji pada sejumlah kecil gambar, tampilkan bounding box di citra asli **dan** setelah preprocessing model jika memungkinkan.
+- Pastikan export terbaru cocok dengan split pada master CSV, audit ulang near-duplicate setelah pemindahan, dan lakukan uji loader pada sejumlah kecil gambar. Tampilkan bounding box di citra asli dan setelah preprocessing model jika memungkinkan.
 - Verifikasi kelas dan ID dalam label YOLO sama untuk RF-DETR dan YOLO11s.
-- Pastikan jumlah gambar dan anotasi pada setiap split sama ketika dibaca oleh kedua framework.
+- Pastikan jumlah gambar dan anotasi serta image ID pada setiap split sama ketika dibaca oleh kedua framework; cek juga bahwa negative samples tidak diabaikan secara tidak sengaja.
+- Jalankan pilot training dengan data source domain saja untuk menguji VRAM, waktu, dan konfigurasi; gunakan validation set untuk model selection.
 - Cek bahwa setiap prediksi ekspor menggunakan `image_id` yang benar dan koordinat asli yang valid.
 - Jangan melakukan augmentasi offline yang mengganti citra/koordinat master tanpa keputusan eksperimen yang terdokumentasi.
 
 ## 8. Alur Kerja
 
 1. Data mentah diletakkan di `data/raw/`.
-2. Notebook 01 memeriksa XML dan gambar, menetapkan label dan split, membuat `master/`, lalu mengekspor **satu dataset YOLO bersama**. **Tidak ada resizing gambar** pada tahap ini; bounding box dinormalisasi hanya untuk representasi label YOLO.
-3. Notebook 02 dan 03 memuat **dataset YOLO yang sama**, menjalankan resizing/normalisasi piksel dan transformasi bounding box secara otomatis melalui pipeline masing-masing model, melatih model, menyimpan checkpoint, dan mengekspor prediksi pada **koordinat gambar asli**.
+2. Notebook 01 memeriksa XML dan gambar, cleaning, EDA, splitting, membuat `master/`, lalu mengekspor **satu dataset YOLO bersama**. **Tidak ada resizing gambar** pada tahap ini; bounding box dinormalisasi hanya untuk representasi label YOLO. Konfirmasi hasil export dan tetapkan master CSV sebagai dataset final sebelum training.
+3. Notebook 02 dan 03 memuat **dataset YOLO yang sama**, menguji loader dan pilot training, lalu fine-tuning. Pilih checkpoint berdasarkan validation set; ekspor prediksi validation dan kedua test set pada **koordinat gambar asli** setelah konfigurasi model ditetapkan. Jangan tuning menggunakan test_in atau test_ood.
 4. Notebook 04 membaca `master/` dan `results/predictions/`, lalu menulis ke `results/metrics/` dan `results/figures/`.
 5. `Final_Project.ipynb` merangkum hasil.
 
@@ -305,13 +374,11 @@ Untuk evaluasi bersama di Notebook 04, prediksi dari kedua model diekspor sebaga
 ## 10. Keputusan yang Masih Terbuka
 
 - Kebijakan resolusi input: **awal memakai resolusi bawaan RF-DETR Small 512×512 dan YOLO11s 640×640**; eksperimen resolusi sama bersifat opsional. Validasi sesuai versi library dan catat dalam hasil.
-- Negara sumber (pelatihan) dan negara OOD
-- Rasio split
-- Perlakuan terhadap label `Repair`
 - Hyperparameter (epoch, batch size, learning rate)
 - Versi Python dan versi package (termasuk perintah instalasi PyTorch untuk RTX 5060 Ti)
 - Durasi peminjaman PC senior
-- Protokol pengukuran latensi (GPU, batch size, dengan atau tanpa NMS)
+- Protokol pengukuran latensi (batch size, warm-up, presisi, sinkronisasi, cakupan preprocessing/post-processing)
+- Versi library yang berhasil membaca dataset bersama dan konfigurasi path YAML pada kedua framework.
 
 ## 11. Referensi
 
