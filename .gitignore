@@ -14,5 +14,5 @@ checkpoints/
 *.pt
 *.pth
 runs/
-# Generated YOLO dataset
-data/yolo/
+
+data/processed
