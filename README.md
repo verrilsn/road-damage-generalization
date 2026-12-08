@@ -236,7 +236,13 @@ Dataset tidak disimpan di repository ini karena ukurannya besar.
    └── United_States/
    ```
 
-   Setiap subset memiliki `train/images/`, `train/annotations/xmls/`, dan `test/images/`.
+   Setiap subset memiliki `train/images/` dan
+   `train/annotations/xmls/`. Folder `test/images/`
+   tersedia pada seluruh subset kecuali `China_Drone`.
+
+   Citra test resmi RDD2022 tidak memiliki anotasi
+   ground truth sehingga tidak digunakan dalam
+   training maupun evaluasi eksperimen ini.
 
 5. Jalankan `notebooks/01_Dataset_Preparation.ipynb` dari root project atau folder `notebooks/`.
 6. Jika melakukan export ulang, pindahkan atau hapus **folder hasil export** `data/processed/yolo/` terlebih dahulu; notebook sengaja menolak folder output yang sudah ada agar file dari split lama tidak tercampur. Jangan menghapus `data/raw/`. Siapkan ruang penyimpanan untuk salinan citra asli.
@@ -366,9 +372,9 @@ Untuk evaluasi bersama di Notebook 04, prediksi dari kedua model diekspor sebaga
 
 | Anggota | Tanggung jawab |
 |---|---|
-| TBD | Notebook 01 (data) |
-| TBD | Notebook 02 (RF-DETR) |
-| TBD | Notebook 03 (YOLO11s) |
+| Kent Juan Santoso | Notebook 01 (Dataset Preparation) |
+| Verril Savero Nathannael | Notebook 02 (RF-DETR) |
+| Christian Lim | Notebook 03 (YOLO11s) |
 | Semua | Notebook 04 dan `Final_Project` |
 
 ## 10. Keputusan yang Masih Terbuka

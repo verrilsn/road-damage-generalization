@@ -16,3 +16,5 @@ checkpoints/
 runs/
 
 data/processed
+# Legacy generated YOLO dataset
+data/yolo/
